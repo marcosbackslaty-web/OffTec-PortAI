@@ -1,0 +1,184 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Febre Alerta</title>
+<style>
+  :root { --bg:#f6f7f9; --card:#fff; --fg:#1b1f24; --mut:#5d6672; --ok:#1f9d55; --warn:#d97706; --bad:#dc2626; --line:#2563eb; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#111418; --card:#1b2027; --fg:#e8ecf1; --mut:#9aa4b1; } }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:system-ui,sans-serif; background:var(--bg); color:var(--fg); }
+  main { max-width:520px; margin:0 auto; padding:16px; }
+  h1 { font-size:20px; margin:4px 0 12px; }
+  .card { background:var(--card); border-radius:14px; padding:16px; margin-bottom:12px; box-shadow:0 1px 3px #0002; }
+  .big { font-size:56px; font-weight:700; line-height:1; }
+  .row { display:flex; gap:12px; flex-wrap:wrap; }
+  .row > div { flex:1; min-width:90px; }
+  .lbl { color:var(--mut); font-size:13px; }
+  .val { font-size:22px; font-weight:600; }
+  button { font:inherit; padding:12px 16px; border-radius:10px; border:0; background:var(--line); color:#fff; width:100%; margin-top:8px; }
+  button.sec { background:#6b7280; }
+  #alerta { display:none; font-weight:700; font-size:20px; text-align:center; color:#fff; }
+  #alerta.on { display:block; }
+  canvas { width:100%; height:180px; }
+  input { font:inherit; padding:10px; width:100%; border-radius:8px; border:1px solid #8885; background:transparent; color:inherit; }
+  small { color:var(--mut); }
+</style>
+</head>
+<body>
+<main>
+  <h1>Febre Alerta</h1>
+
+  <div id="alerta" class="card"></div>
+
+  <div class="card">
+    <div class="lbl">Temperatura estimada</div>
+    <div class="big" id="temp">--.-</div>
+    <div class="row" style="margin-top:12px">
+      <div><div class="lbl">Subida</div><div class="val" id="subida">--</div></div>
+      <div><div class="lbl">Pulso</div><div class="val" id="bpm">--</div></div>
+      <div><div class="lbl">Bateria</div><div class="val" id="bat">--</div></div>
+    </div>
+    <small id="estado">Desconectado</small>
+  </div>
+
+  <div class="card"><canvas id="graf" width="1000" height="360"></canvas><small>Últimas 2 horas</small></div>
+
+  <div class="card">
+    <button id="btnCon">Conectar à pulseira</button>
+    <button id="btnAck" class="sec">Silenciar avisos de febre por 15 min</button>
+    <div style="margin-top:12px" class="lbl">Calibrar: meça a axila com termômetro clínico e digite</div>
+    <div class="row"><div><input id="ref" type="number" step="0.1" placeholder="36.6"></div>
+      <div><button id="btnCal" class="sec" style="margin-top:0">Calibrar</button></div></div>
+  </div>
+
+  <div class="card"><small>
+    Protótipo experimental, não é dispositivo médico. Mantenha a tela ligada e este
+    app aberto (o navegador pausa o Bluetooth em segundo plano). Em convulsão: deite a
+    criança de lado, não coloque nada na boca, cronometre; se passar de 5 min ou for a
+    primeira, ligue 192 (SAMU).
+  </small></div>
+</main>
+
+<script>
+const SVC    = 'b0fe0001-3e5b-26a1-9d4e-0b77521f8a3c';
+const STATUS = 'b0fe0002-3e5b-26a1-9d4e-0b77521f8a3c';
+const CMD    = 'b0fe0003-3e5b-26a1-9d4e-0b77521f8a3c';
+const AL = { FEBRE:1, SUBIDA:2, ALTA:4, SUSP:8, CONV:16, SEMCONT:32, BAT:64, SIL:128 };
+
+let dev, cmdChr, wake, audio, osc, ultimoAlerta = 0, ultimaMsg = Date.now();
+const pontos = [];
+const $ = id => document.getElementById(id);
+
+function bip(on, urgente) {
+  if (!on) { if (osc) { osc.stop(); osc = null; } return; }
+  if (osc) return;
+  audio = audio || new AudioContext();
+  osc = audio.createOscillator();
+  const g = audio.createGain(), lfo = audio.createOscillator(), lg = audio.createGain();
+  osc.frequency.value = urgente ? 1400 : 900;
+  lfo.frequency.value = urgente ? 4 : 1; lg.gain.value = 0.5;
+  lfo.connect(lg).connect(g.gain); g.gain.value = 0.5;
+  osc.connect(g).connect(audio.destination); osc.start(); lfo.start();
+}
+
+function notificar(txt) {
+  if ('Notification' in window && Notification.permission === 'granted')
+    new Notification('Febre Alerta', { body: txt, requireInteraction: true });
+  if (navigator.vibrate) navigator.vibrate([400, 200, 400, 200, 800]);
+}
+
+function decodifica(dv) {
+  const i16 = o => dv.getInt16(o, true);
+  return {
+    est: i16(0) === -32768 ? null : i16(0) / 100,
+    pele: i16(2) === -32768 ? null : i16(2) / 100,
+    subida: i16(4) / 100, bpm: dv.getUint8(6), al: dv.getUint8(7),
+    bat: dv.getUint8(8), conv: dv.getUint8(9),
+  };
+}
+
+function mostra(s) {
+  ultimaMsg = Date.now();
+  const semCont = s.al & AL.SEMCONT;
+  $('temp').textContent = semCont || s.est == null ? '--.-' : s.est.toFixed(1) + '°';
+  $('subida').textContent = semCont ? '--' : (s.subida >= 0 ? '+' : '') + s.subida.toFixed(1) + '°/h';
+  $('bpm').textContent = s.bpm ? s.bpm + ' bpm' : '--';
+  $('bat').textContent = s.bat + '%';
+  if (!semCont && s.est != null) { pontos.push([Date.now(), s.est]); while (pontos.length > 1440) pontos.shift(); desenha(); }
+
+  let msg = '', cor = '', som = false, urg = false;
+  if (s.al & AL.CONV)          { msg = 'POSSÍVEL CONVULSÃO! Vá até a criança agora.'; cor = 'var(--bad)'; som = urg = true; }
+  else if (s.al & AL.SUSP)     { msg = 'Movimento rítmico detectado (' + s.conv + ' s)'; cor = 'var(--warn)'; }
+  else if (s.al & AL.SIL)      { msg = ''; }
+  else if (s.al & AL.ALTA)     { msg = 'Febre alta: ' + s.est.toFixed(1) + '°C'; cor = 'var(--bad)'; som = true; }
+  else if (s.al & AL.SUBIDA)   { msg = 'Temperatura subindo rápido (+' + s.subida.toFixed(1) + '°C/h)'; cor = 'var(--warn)'; som = true; }
+  else if (s.al & AL.FEBRE)    { msg = 'Febre: ' + s.est.toFixed(1) + '°C'; cor = 'var(--warn)'; som = true; }
+  else if (semCont)            { msg = 'Pulseira sem contato com a pele'; cor = '#6b7280'; }
+  else if (s.al & AL.BAT)      { msg = 'Bateria baixa'; cor = '#6b7280'; }
+
+  const el = $('alerta');
+  el.textContent = msg; el.style.background = cor; el.classList.toggle('on', !!msg);
+  bip(som, urg);
+  if (som && s.al !== ultimoAlerta) notificar(msg);
+  ultimoAlerta = s.al;
+  $('estado').textContent = 'Conectado — pele ' + (s.pele ?? '--') + '°C';
+}
+
+function desenha() {
+  const c = $('graf'), g = c.getContext('2d'), W = c.width, H = c.height;
+  g.clearRect(0, 0, W, H);
+  const t1 = Date.now(), t0 = t1 - 2 * 3600e3, lo = 35, hi = 41;
+  const x = t => (t - t0) / (t1 - t0) * W, y = v => H - (v - lo) / (hi - lo) * H;
+  g.font = '22px system-ui'; g.fillStyle = '#8889';
+  for (let v = 36; v <= 40; v++) { g.fillRect(0, y(v), W, 1); g.fillText(v + '°', 4, y(v) - 4); }
+  g.fillStyle = '#d9770633'; g.fillRect(0, y(hi), W, y(37.8) - y(hi));
+  g.strokeStyle = getComputedStyle(document.documentElement).getPropertyValue('--line');
+  g.lineWidth = 4; g.beginPath();
+  pontos.filter(p => p[0] >= t0).forEach((p, i) => i ? g.lineTo(x(p[0]), y(p[1])) : g.moveTo(x(p[0]), y(p[1])));
+  g.stroke();
+}
+
+async function conecta() {
+  if (!navigator.bluetooth) { alert('Use o Chrome no Android (Web Bluetooth).'); return; }
+  if ('Notification' in window) Notification.requestPermission();
+  audio = audio || new AudioContext();
+  dev = await navigator.bluetooth.requestDevice({ filters: [{ services: [SVC] }], optionalServices: ['battery_service'] });
+  dev.addEventListener('gattserverdisconnected', reconecta);
+  await liga();
+  try { wake = await navigator.wakeLock.request('screen'); } catch (e) {}
+}
+
+async function liga() {
+  const srv = await dev.gatt.connect();
+  const svc = await srv.getPrimaryService(SVC);
+  cmdChr = await svc.getCharacteristic(CMD);
+  const st = await svc.getCharacteristic(STATUS);
+  st.addEventListener('characteristicvaluechanged', e => mostra(decodifica(e.target.value)));
+  await st.startNotifications();
+  mostra(decodifica(await st.readValue()));
+}
+
+async function reconecta() {
+  $('estado').textContent = 'Conexão perdida — tentando reconectar…';
+  $('alerta').textContent = 'Pulseira desconectada!'; $('alerta').style.background = 'var(--bad)'; $('alerta').classList.add('on');
+  notificar('Pulseira desconectada');
+  for (let i = 0; i < 30 && !dev.gatt.connected; i++) {
+    try { await liga(); return; } catch (e) { await new Promise(r => setTimeout(r, 3000)); }
+  }
+}
+
+async function comando(txt) { if (cmdChr) await cmdChr.writeValue(new TextEncoder().encode(txt)); }
+
+// Se nada chegar por 30 s com conexão aberta, avisa (pulseira travada/fora de alcance)
+setInterval(() => { if (dev && Date.now() - ultimaMsg > 30000) { $('estado').textContent = 'Sem dados há ' + Math.round((Date.now() - ultimaMsg) / 1000) + ' s'; } }, 5000);
+document.addEventListener('visibilitychange', async () => { if (dev && document.visibilityState === 'visible') try { wake = await navigator.wakeLock.request('screen'); } catch (e) {} });
+
+$('btnCon').onclick = () => conecta().catch(e => alert(e.message));
+$('btnAck').onclick = () => { comando('ACK'); bip(false); };
+$('btnCal').onclick = () => { const v = parseFloat($('ref').value); if (v > 34 && v < 42) comando('CAL ' + v.toFixed(1)); };
+desenha();
+</script>
+</body>
+</html>
