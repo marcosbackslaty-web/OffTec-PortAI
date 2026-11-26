@@ -1,0 +1,46 @@
+* Febre Alerta - divisor do NTC alimentado por GPIO (D2) e lido no A0
+* NTC 10k B3950, R_FIXO 10k 1%, C_FILTRO 100nF, GPIO com resistencia de saida
+* Roda: ngspice -b ntc_divisor.cir
+.param R25=10k B=3950 RF=10k
+.param RGPIO=100
+.param TC=37
+
+VDD vdd 0 3.3
+* GPIO D2: pulso de 3 ms (liga o divisor so na hora da leitura)
+VG gint 0 PULSE(0 3.3 1m 10u 10u 3m 2)
+RG gint d2 {RGPIO}
+RFIX d2 a0 {RF}
+* NTC como resistor dependente do parametro TC (graus C)
+RNTC a0 0 R={R25*exp(B*(1/(TC+273.15)-1/298.15))}
+CF a0 0 100n
+* entrada do SAADC do nRF52840 (~2.5 pF de amostragem, >1 Mohm)
+RIN a0 0 1G
+
+.control
+set noaskquit
+echo "=== 1) Transitorio: estabilizacao em 3 ms (TC=37) ==="
+tran 2u 5m
+meas tran v_final FIND v(a0) AT=3.99m
+meas tran v_1ms FIND v(a0) AT=2m
+meas tran v_3ms FIND v(a0) AT=3.95m
+meas tran i_pico MAX i(VG)
+wrdata transitorio.dat v(a0) v(d2)
+
+echo "=== 2) Varredura de temperatura (DC, GPIO ligado) ==="
+* GPIO fixo em 3,3 V para o ponto de operacao
+alter @VG[pulse] = [ 3.3 3.3 0 1u 1u 1 2 ]
+echo "RGPIO  TC  V(d2)  V(a0)  codigo_ADC"
+foreach rg 100 800
+  alterparam RGPIO=$rg
+  foreach t 25 30 33 35 36 37 38 39 40 41 42
+    alterparam TC=$t
+    reset
+    alter @VG[pulse] = [ 3.3 3.3 0 1u 1u 1 2 ]
+    op
+    let code = v(a0)/3.3*4095
+    echo "$rg $t $&v(d2) $&v(a0) $&code"
+  end
+end
+quit
+.endc
+.end

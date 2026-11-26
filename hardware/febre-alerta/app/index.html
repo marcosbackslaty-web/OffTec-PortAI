@@ -38,6 +38,7 @@
     <div class="row" style="margin-top:12px">
       <div><div class="lbl">Subida</div><div class="val" id="subida">--</div></div>
       <div><div class="lbl">Pulso</div><div class="val" id="bpm">--</div></div>
+      <div><div class="lbl">SpO₂</div><div class="val" id="spo2">--</div></div>
       <div><div class="lbl">Bateria</div><div class="val" id="bat">--</div></div>
     </div>
     <small id="estado">Desconectado</small>
@@ -96,6 +97,7 @@ function decodifica(dv) {
     pele: i16(2) === -32768 ? null : i16(2) / 100,
     subida: i16(4) / 100, bpm: dv.getUint8(6), al: dv.getUint8(7),
     bat: dv.getUint8(8), conv: dv.getUint8(9),
+    spo2: dv.byteLength > 12 ? dv.getUint8(12) : 0,
   };
 }
 
@@ -106,11 +108,13 @@ function mostra(s) {
   $('subida').textContent = semCont ? '--' : (s.subida >= 0 ? '+' : '') + s.subida.toFixed(1) + '°/h';
   $('bpm').textContent = s.bpm ? s.bpm + ' bpm' : '--';
   $('bat').textContent = s.bat + '%';
+  $('spo2').textContent = s.spo2 ? s.spo2 + '%' : '--';
   if (!semCont && s.est != null) { pontos.push([Date.now(), s.est]); while (pontos.length > 1440) pontos.shift(); desenha(); }
 
   let msg = '', cor = '', som = false, urg = false;
   if (s.al & AL.CONV)          { msg = 'POSSÍVEL CONVULSÃO! Vá até a criança agora.'; cor = 'var(--bad)'; som = urg = true; }
   else if (s.al & AL.SUSP)     { msg = 'Movimento rítmico detectado (' + s.conv + ' s)'; cor = 'var(--warn)'; }
+  else if (s.spo2 && s.spo2 < 90) { msg = 'Oxigenação baixa: ' + s.spo2 + '% — veja a criança'; cor = 'var(--bad)'; som = true; }
   else if (s.al & AL.SIL)      { msg = ''; }
   else if (s.al & AL.ALTA)     { msg = 'Febre alta: ' + s.est.toFixed(1) + '°C'; cor = 'var(--bad)'; som = true; }
   else if (s.al & AL.SUBIDA)   { msg = 'Temperatura subindo rápido (+' + s.subida.toFixed(1) + '°C/h)'; cor = 'var(--warn)'; som = true; }

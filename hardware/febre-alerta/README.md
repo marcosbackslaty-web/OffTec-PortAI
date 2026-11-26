@@ -41,14 +41,17 @@ Por isso o projeto faz duas coisas, e a segunda é a mais útil:
 
 ## Peças
 
-| Peça | Uso | Obs. |
-|---|---|---|
-| Multikids HC268 | carcaça, pulseira, **NTC** | descarta a placa original |
-| XIAO nRF52840 Sense / Sense Plus | cérebro, BLE, IMU, carregador de LiPo | core **Seeed nRF52 Boards** (não mbed) |
-| Resistor 10 kΩ 1 % (ou igual ao NTC) | divisor do NTC | |
-| LiPo 3,7 V 80–150 mAh **com proteção** | bateria | ex.: 401230, 501515 — veja o espaço interno |
-| SP‑01 (Pulsesensor) | pulso (opcional) | grande para a carcaça; ver abaixo |
-| OLED 0,42" SSD1306 72×40 I²C | display (opcional) | `USE_OLED 1` no firmware |
+![Esquema elétrico](circuito/esquema.png)
+
+| Ref. | Peça | Uso | Obs. |
+|---|---|---|---|
+| — | Multikids HC268 | carcaça, pulseira, **RT1 (NTC)**, **SW1 (botão)** | descarta a placa e o LCD |
+| U1 | XIAO nRF52840 Sense / Sense Plus | cérebro, BLE, IMU, carregador | core **Seeed nRF52 Boards** (não mbed) |
+| R1 | Resistor 10 kΩ 1 % (igual ao NTC) | divisor do NTC | 0603/0805 ou PTH pequeno |
+| C1 | Capacitor 100 nF cerâmico | filtra a leitura do NTC | junto do pino A0 |
+| U2 | MAX30102 (módulo I²C) | pulso + SpO₂ | pull-ups de SDA/SCL em **3,3 V** (módulo roxo barato vem em 1,8 V) |
+| BT1 | LiPo 3,7 V **com proteção** | bateria | 1100 mAh (~34×50 mm) não cabe no HC268: vai numa bolsinha na braçadeira; ~48 dias de autonomia, ~26 h para recarregar a 50 mA |
+| — | OLED 0,42" SSD1306 72×40 I²C | display (opcional) | `USE_OLED 1` |
 
 ### Sobre o display original
 
@@ -61,7 +64,8 @@ esforço. Duas opções: **deixar a janela do LCD como “janela” para um OLED
 ### Sobre o sensor de pulso SP‑01
 
 Funciona em 3,3 V, mas a placa é grande e foi feita para o dedo; no pulso de
-bebê, com movimento, a leitura fica ruim. Serve para testar. Para a versão final,
+bebê, com movimento, a leitura fica ruim. Serve para testar. Ele gasta ~4 mA com o LED sempre
+aceso, por isso passa pelo Q1 e só liga 20 s a cada minuto. Para a versão final,
 troque por um **MAX30102** (I²C, pequeno, feito para pulso) — fica como
 melhoria futura no firmware.
 
@@ -83,23 +87,60 @@ melhoria futura no firmware.
 
 ## Ligações
 
-```
- XIAO D2 ──[R_FIXO 10k]──┬── XIAO A0
-                         │
-                       [NTC]
-                         │
- XIAO GND ───────────────┘
+| XIAO | Rede | Vai para |
+|---|---|---|
+| D2 | NTC_VCC | R1 (o outro lado de R1 vai em A0) |
+| D0/A0 | NTC_SENSE | junção R1 / NTC / C1 |
+| GND | GND | outro lado do NTC, C1, MAX30102 GND, SW1, OLED GND |
+| 3V3 | +3V3 | MAX30102 VIN, OLED VCC |
+| D3 | PPG_INT | MAX30102 INT (opcional) |
+| D1/A1 | — | livre |
+| D6 | BOTAO | botão do HC268 (o outro lado no GND; pull-up interno) |
+| D4 / D5 | SDA / SCL | MAX30102 e OLED (mesmo barramento) |
+| BAT+ / BAT− | — | LiPo (pads no verso) |
 
- SP-01 (opcional): vermelho → 3V3 | preto/marrom → GND | sinal → A1
- OLED (opcional):  SDA → D4 | SCL → D5 | VCC → 3V3 | GND → GND
- LiPo:             BAT+ / BAT− (pads no verso do XIAO)
-```
+O divisor do NTC é alimentado por D2 só durante a leitura, o que evita o autoaquecimento e
+economiza bateria. O ADC usa VDD como referência, então a leitura não depende da carga da
+bateria. O IMU já está **dentro** do XIAO Sense: não precisa ligar.
 
-O divisor é alimentado por D2 só durante a leitura (sem autoaquecimento, menos
-consumo) e o ADC usa VDD como referência, então a leitura independe da bateria.
+**Não use** os pinos `VBAT_ENABLE` (P0.14) e `PIN_CHARGING_CURRENT` (P0.13) para mais nada. O
+firmware deixa VBAT_ENABLE sempre em LOW, e a carga fica em 50 mA, segura para 80–150 mAh.
 
-Isole tudo com fita Kapton; nada de metal do circuito encostando na pele, a não
-ser a placa do sensor. O IMU já está **dentro** do XIAO Sense — não precisa ligar.
+## Montagem
+
+1. **Bancada primeiro:** monte tudo em protoboard, sem bateria e alimentado pelo USB. Grave o
+   firmware e abra o Monitor Serial.
+2. **Teste do NTC:** segure o NTC entre os dedos e veja a temperatura subir no Serial. Solto no
+   ar, ele deve mostrar a temperatura ambiente e o alerta "sem contato".
+3. **Teste do MAX30102:** com o módulo ligado, SDA e SCL devem medir ~3,3 V (se ~1,8 V, troque
+   o módulo ou os pull-ups). Dedo parado sobre o sensor por 30 s: bpm e SpO₂ devem bater com um
+   oxímetro de dedo.
+4. **Teste do movimento:** sacuda o XIAO com o pulso, ritmado (~3 vezes por segundo), por 15 s:
+   deve aparecer CONVULSÃO no app. Mexa de forma irregular e confira que **não** aparece.
+5. **Antes de soldar a bateria**, confira com o multímetro:
+   - BAT+ e BAT− **sem curto**, e polaridade certa (o vermelho da LiPo no BAT+);
+   - 3V3 para GND sem curto;
+   - nenhum fio desencapado perto da pastilha do NTC.
+6. **Montagem final:** XIAO e LiPo dentro da carcaça, com fita Kapton entre eles. Só a pastilha
+   do NTC encosta na pele. Feche com cola ou silicone.
+7. **Calibração:** com a pulseira na axila há 20 min, meça com termômetro clínico e mande
+   `CAL <valor>`. A calibração é **obrigatória**: sem ela, o erro pode chegar a 1,9 °C (ver
+   simulação).
+
+## Simulação e verificação
+
+O circuito e o firmware foram simulados: SPICE do divisor do NTC e o firmware real rodando no
+PC com modelos de febre, de cobertor, de pulseira solta, de movimentos e de convulsão. A tabela
+completa de requisitos está em [`simulacao/README.md`](simulacao/README.md).
+
+| | Sensor na axila | Sensor no pulso |
+|---|---|---|
+| Aviso de subida rápida | 5 min **antes** de 38 °C | 42 min depois |
+| Aviso de febre | 10 min depois de 38 °C | 60 min depois |
+| Cobertor (sem febre) | sem alarme | **alarme falso** |
+
+![Febre](simulacao/resultados/febre.png)
+![Movimento](simulacao/resultados/movimento.png)
 
 ## Firmware
 
@@ -113,27 +154,31 @@ ser a placa do sensor. O IMU já está **dentro** do XIAO Sense — não precisa
 4. Ajuste `NTC_R25`, `NTC_BETA`, `R_FIXO`, `USE_PULSE_SENSOR`, `USE_OLED`.
 5. Grave e abra o Monitor Serial (115200) para ver as leituras.
 
-> O código ainda **não foi compilado nem testado em hardware**; espere
-> pequenos ajustes na primeira compilação.
+> O código compila sem avisos no PC, com as bibliotecas simuladas (ver `simulacao/`), mas
+> **ainda não foi compilado com o core da Seeed nem testado na placa**. Espere pequenos ajustes.
 
 ### Lógica dos alertas
 
 | Alerta | Condição (padrão, ajustável) |
 |---|---|
+| (aquecimento) | sem alertas de febre nos primeiros 5 min de contato; sem subida nos primeiros 10 min |
 | Febre | estimada ≥ 37,8 °C (desliga < 37,5 °C) |
-| Subida rápida | ≥ 1,0 °C/h (regressão dos últimos 10 min) e estimada ≥ 37,2 °C |
-| Febre alta | estimada ≥ 39,0 °C |
-| Suspeita de convulsão | movimento rítmico 1,5–8 Hz, ≥ 0,25 g, por 4 s |
+| Subida rápida | ≥ 1,0 °C/h (regressão dos últimos 10 min) e estimada ≥ 37,2 °C (desliga < 0,7 °C/h) |
+| Febre alta | estimada ≥ 39,0 °C (desliga < 38,8 °C) |
+| Suspeita de convulsão | movimento ≥ 0,15 g RMS e periódico entre 1,5 e 5 Hz, por 4 s |
 | **Convulsão** | o mesmo por **10 s** — nunca é silenciado |
 | Sem contato | pele < 30 °C |
 | Bateria baixa | ≤ 15 % |
+
+Botão do HC268: toque curto acende a tela por 5 s; segurar 2 s silencia os avisos de febre
+por 15 min (o alarme de convulsão nunca é silenciado).
 
 ### Comandos (Serial ou app)
 
 | Comando | Efeito |
 |---|---|
 | `CAL 36.7` | calibra: diga a temperatura axilar medida agora |
-| `OFF 2.5` | define o offset direto |
+| `OFF 0.3` | define o offset direto (padrão 0,3 = axila; no pulso fica ~2,5) |
 | `FEBRE 37.8` / `ALTA 39` / `SUBIDA 1.0` | muda limites |
 | `ACK` | silencia avisos de febre por 15 min (convulsão continua) |
 | `RESET` | volta ao padrão |

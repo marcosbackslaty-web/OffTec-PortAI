@@ -1,0 +1,34 @@
+== NTC (SPICE: GPIO 100 Ω típico / 800 Ω pior caso) ==
+  RGPIO= 100 Ω: erro sem calibrar +0.24…+0.25 °C; após CAL em 36,5: -0.002…+0.009 °C
+  RGPIO= 800 Ω: erro sem calibrar +1.86…+1.95 °C; após CAL em 36,5: -0.018…+0.067 °C
+  sensibilidade em 37 °C: 39.3 códigos/°C -> 0.025 °C por código; com 16 médias e ruído de 1,5 LSB: ~0.010 °C
+  tolerância 1 % (R_FIXO, R25, β), sem CAL: erro até ±0.78 °C; após CAL em 36,5, erro em 40 °C até ±0.051 °C
+  autoaquecimento: 0.251 mW com divisor ligado; duty 0.15 % -> 0.2513 m°C (ligado direto seria 0.168 °C, δ≈1,5 mW/°C)
+  corrente de pico no D2: 206 µA (limite do pino ~2 mA em drive padrão) OK
+
+== Energia (estimativa) ==
+  nRF52840 BLE conectado (intervalo ~45 ms)          100.0 µA
+  CPU acordando (laço 2 ms + I²C do IMU 50 Hz)       115.5 µA
+  IMU LSM6DS3TR-C só acel. 104 Hz                    160.0 µA
+  Divisor NTC (3 ms a cada 2 s)                        0.2 µA
+  Divisor de bateria (VBAT_ENABLE LOW)                 2.6 µA
+  LED (piscada 40 ms / 5 s)                           12.0 µA
+  Regulador + quiescente da placa                      5.0 µA
+  MAX30102 medindo (contínuo)                       1126.1 µA
+    80 mAh, sem sensor de pulso            :  0.40 mA ->     162 h (  6.7 dias)
+    80 mAh, MAX30102 20 s/60 s (firmware)  :  0.77 mA ->      83 h (  3.5 dias)
+    80 mAh, MAX30102 sempre ligado         :  1.52 mA ->      42 h (  1.8 dias)
+    80 mAh, SP-01 20 s/60 s (comparação)   :  1.73 mA ->      37 h (  1.5 dias)
+   150 mAh, sem sensor de pulso            :  0.40 mA ->     304 h ( 12.6 dias)
+   150 mAh, MAX30102 20 s/60 s (firmware)  :  0.77 mA ->     156 h (  6.5 dias)
+   150 mAh, MAX30102 sempre ligado         :  1.52 mA ->      79 h (  3.3 dias)
+   150 mAh, SP-01 20 s/60 s (comparação)   :  1.73 mA ->      69 h (  2.9 dias)
+  1100 mAh, sem sensor de pulso            :  0.40 mA ->    2226 h ( 92.8 dias)
+  1100 mAh, MAX30102 20 s/60 s (firmware)  :  0.77 mA ->    1142 h ( 47.6 dias)
+  1100 mAh, MAX30102 sempre ligado         :  1.52 mA ->     578 h ( 24.1 dias)
+  1100 mAh, SP-01 20 s/60 s (comparação)   :  1.73 mA ->     509 h ( 21.2 dias)
+
+== Recarga pelo XIAO (carregador interno) ==
+    80 mAh:   1.9 h a 50 mA (padrão) |   1.0 h a 100 mA
+   150 mAh:   3.6 h a 50 mA (padrão) |   1.8 h a 100 mA
+  1100 mAh:  26.4 h a 50 mA (padrão) |  13.2 h a 100 mA
